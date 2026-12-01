@@ -33,17 +33,9 @@ import jakarta.validation.Valid;
 public class AuthController {
 
     private final AuthenticationManager authenticationManager;
-
     private final UserRepository userRepository;
-
     private final PasswordEncoder passwordEncoder;
-
     private final JwtUtils jwtUtils;
-
-
-    // ==========================================
-    // CONSTRUCTOR
-    // ==========================================
 
     public AuthController(
             AuthenticationManager authenticationManager,
@@ -51,37 +43,19 @@ public class AuthController {
             PasswordEncoder passwordEncoder,
             JwtUtils jwtUtils
     ) {
-
         this.authenticationManager = authenticationManager;
-
         this.userRepository = userRepository;
-
         this.passwordEncoder = passwordEncoder;
-
         this.jwtUtils = jwtUtils;
     }
 
-
-    // ==========================================
     // LOGIN
-    //
-    // POST /api/auth/login
-    // ==========================================
-
     @PostMapping("/login")
     public ResponseEntity<?> login(
-            @Valid
-            @RequestBody
-            LoginRequest loginRequest
+            @Valid @RequestBody LoginRequest loginRequest
     ) {
-
         try {
-
-            String username =
-                    loginRequest
-                            .getUsername()
-                            .trim();
-
+            String username = loginRequest.getUsername().trim();
 
             Authentication authentication =
                     authenticationManager.authenticate(
@@ -91,247 +65,96 @@ public class AuthController {
                             )
                     );
 
-
             SecurityContextHolder
                     .getContext()
-                    .setAuthentication(
-                            authentication
-                    );
+                    .setAuthentication(authentication);
 
-
-            String jwt =
-                    jwtUtils.generateJwtToken(
-                            authentication
-                    );
-
+            String jwt = jwtUtils.generateJwtToken(authentication);
 
             UserDetailsImpl userDetails =
-                    (UserDetailsImpl)
-                            authentication.getPrincipal();
-
+                    (UserDetailsImpl) authentication.getPrincipal();
 
             List<String> roles =
-                    userDetails
-                            .getAuthorities()
+                    userDetails.getAuthorities()
                             .stream()
-                            .map(
-                                    authority ->
-                                            authority.getAuthority()
-                            )
+                            .map(authority -> authority.getAuthority())
                             .toList();
 
-
-            JwtResponse response =
-                    new JwtResponse(
-                            jwt,
-                            userDetails.getId(),
-                            userDetails.getUsername(),
-                            userDetails.getEmail(),
-                            roles
-                    );
-
-
-            return ResponseEntity.ok(
-                    response
+            JwtResponse response = new JwtResponse(
+                    jwt,
+                    userDetails.getId(),
+                    userDetails.getUsername(),
+                    userDetails.getEmail(),
+                    roles
             );
 
+            return ResponseEntity.ok(response);
 
         } catch (AuthenticationException exception) {
 
             return ResponseEntity
                     .status(HttpStatus.UNAUTHORIZED)
-                    .body(
-                            new MessageResponse(
-                                    "Invalid username or password."
-                            )
-                    );
+                    .body(new MessageResponse(
+                            "Invalid username or password."
+                    ));
         }
     }
 
-
-    // ==========================================
     // REGISTER
-    //
-    // POST /api/auth/register
-    // ==========================================
-
     @PostMapping("/register")
     public ResponseEntity<MessageResponse> register(
-            @Valid
-            @RequestBody
-            RegisterRequest request
+            @Valid @RequestBody RegisterRequest request
     ) {
 
-        String username =
-                request
-                        .getUsername()
-                        .trim();
+        String username = request.getUsername().trim();
 
+        String email = request.getEmail()
+                .trim()
+                .toLowerCase(Locale.ROOT);
 
-        String email =
-                request
-                        .getEmail()
-                        .trim()
-                        .toLowerCase(
-                                Locale.ROOT
-                        );
+        String fullName = request.getFullName().trim();
 
+        // Check duplicate username
+        if (userRepository.existsByUsername(username)) {
 
-        String fullName =
-                request
-                        .getFullName()
-                        .trim();
-
-
-        // ======================================
-        // DUPLICATE USERNAME
-        // ======================================
-
-        if (userRepository.existsByUsername(
-                username
-        )) {
-
-            return ResponseEntity
-                    .badRequest()
-                    .body(
-                            new MessageResponse(
-                                    "Error: Username is already taken!"
-                            )
-                    );
+            return ResponseEntity.badRequest()
+                    .body(new MessageResponse(
+                            "Error: Username is already taken!"
+                    ));
         }
 
+        // Check duplicate email
+        if (userRepository.existsByEmail(email)) {
 
-        // ======================================
-        // DUPLICATE EMAIL
-        // ======================================
-
-        if (userRepository.existsByEmail(
-                email
-        )) {
-
-            return ResponseEntity
-                    .badRequest()
-                    .body(
-                            new MessageResponse(
-                                    "Error: Email is already in use!"
-                            )
-                    );
+            return ResponseEntity.badRequest()
+                    .body(new MessageResponse(
+                            "Error: Email is already in use!"
+                    ));
         }
 
+        // Create new user
+        User user = new User();
 
-        // ======================================
-        // CREATE USER
-        // ======================================
+        user.setUsername(username);
+        user.setEmail(email);
+        user.setFullName(fullName);
 
-        User user =
-                new User();
-
-
-        user.setUsername(
-                username
-        );
-
-
-        user.setEmail(
-                email
-        );
-
-
-        user.setFullName(
-                fullName
-        );
-
-
-        // Never store raw password.
-
+        // Secure password hashing
         user.setPassword(
-                passwordEncoder.encode(
-                        request.getPassword()
-                )
+                passwordEncoder.encode(request.getPassword())
         );
 
+        // SECURITY FIX:
+        // Never trust roles supplied by public registration.
+        // All newly registered accounts receive ROLE_USER.
+        user.setRole(ERole.ROLE_USER);
 
-        user.setRole(
-                resolveRole(
-                        request.getRole()
-                )
-        );
-
-
-        userRepository.save(
-                user
-        );
-
+        userRepository.save(user);
 
         return ResponseEntity.ok(
                 new MessageResponse(
                         "User registered successfully!"
                 )
         );
-    }
-
-
-    // ==========================================
-    // CONVERT FRONTEND ROLE INTO ENUM
-    //
-    // Accepts:
-    //
-    // USER
-    // AUTHOR
-    // REVIEWER
-    // ADMIN
-    //
-    // Also accepts:
-    //
-    // ROLE_USER
-    // ROLE_AUTHOR
-    // ROLE_REVIEWER
-    // ROLE_ADMIN
-    // ==========================================
-
-    private ERole resolveRole(
-            String requestedRole
-    ) {
-
-        if (requestedRole == null
-                || requestedRole.isBlank()) {
-
-            return ERole.ROLE_USER;
-        }
-
-
-        String role =
-                requestedRole
-                        .trim()
-                        .toUpperCase(
-                                Locale.ROOT
-                        );
-
-
-        return switch (role) {
-
-            case "AUTHOR",
-                 "ROLE_AUTHOR" ->
-                    ERole.ROLE_AUTHOR;
-
-
-            case "REVIEWER",
-                 "ROLE_REVIEWER" ->
-                    ERole.ROLE_REVIEWER;
-
-
-            case "ADMIN",
-                 "ROLE_ADMIN" ->
-                    ERole.ROLE_ADMIN;
-
-
-            case "USER",
-                 "ROLE_USER" ->
-                    ERole.ROLE_USER;
-
-
-            default ->
-                    ERole.ROLE_USER;
-        };
     }
 }
